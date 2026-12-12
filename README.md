@@ -6,17 +6,26 @@ Builds the latest stable QEMU for Apple Silicon with `virtio-gpu-gl` (virgl) sup
 
 This is [Samu-K/macos-qemu-ql](https://github.com/Samu-K/macos-qemu-ql) with a USB webcam added. `-device usb-video,source=camera` gives the guest a USB Video Class webcam whose picture is the Mac's camera; any guest with a driver for standard webcams sees it. It was made for [air/OS](https://airos.works), a system based on [Haiku](https://www.haiku-os.org), and works there in CodyCam and Snap. Two patches add it: `patches/qemu/0004` and `0005`.
 
-Build it in a few minutes, without Xcode or building ANGLE:
+## Install
+
+On a Mac with Apple silicon and [Homebrew](https://brew.sh):
 
 ```sh
 xcode-select --install
-brew install pkgconf glib pixman libslirp zstd python
 git clone https://github.com/sente-os/macos-qemu-gl
 cd macos-qemu-gl
-scripts/quick-build.sh
+make
+sudo make install
 ```
 
-QEMU is then in `prefix/bin`. `scripts/quick-build.sh` uses the ANGLE of the upstream release; `scripts/build.sh`, described below, builds everything.
+`make` takes a few minutes. QEMU is then `qemu-system-aarch64`, in
+`/usr/local/bin`, with its firmware in `/usr/local/lib/qemu-gl/share/qemu`.
+`sudo make uninstall` takes it away again. Homebrew's own `qemu`, if you
+have it, comes first in your `PATH`: `brew unlink qemu` puts it aside.
+
+To build every part yourself, ANGLE too, see [Building](#building).
+
+## The webcam
 
 Add `-device qemu-xhci -device usb-video,source=camera` to a virtual machine's options; leave out `-device qemu-xhci` if it has one already. The camera is on only while a program in the guest uses it, and macOS asks once whether the app QEMU runs from, such as Terminal, may use it.
 

@@ -313,8 +313,13 @@ write_licenses() {
     copy_licenses qemu "$SRC/qemu"
     copy_licenses virglrenderer "$SRC/virglrenderer"
     copy_licenses libepoxy "$SRC/libepoxy"
-    copy_licenses angle "$SRC/angle"
-    angle_licenses
+    if [ -d "$SRC/angle" ]; then
+        copy_licenses angle "$SRC/angle"
+        angle_licenses
+    else
+        # scripts/quick-build.sh took ANGLE from a release, with its licenses
+        cp -R "$BUILD/angle-release/LICENSES/angle" "$STAGE/LICENSES/"
+    fi
     local formula version keg
     while read -r formula version keg; do
         copy_licenses "$formula" "$keg"
