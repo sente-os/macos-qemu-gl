@@ -1,0 +1,776 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Roman Zaiev <roman@zaiev.net>
+Date: Sat, 12 Dec 2026 17:07:49 +0000
+Subject: [PATCH 4/5] A USB webcam, for QEMU on a Mac
+
+-device usb-video,source=camera is a USB Video Class camera whose picture is
+the Mac's camera. source=test is a test pattern; debug=on prints what it sends
+each second.
+---
+ hw/usb/dev-video-avf.m  | 170 ++++++++++++++
+ hw/usb/dev-video-none.c |  18 ++
+ hw/usb/dev-video.c      | 506 ++++++++++++++++++++++++++++++++++++++++
+ hw/usb/dev-video.h      |  20 ++
+ hw/usb/meson.build      |   7 +
+ 5 files changed, 721 insertions(+)
+ create mode 100644 hw/usb/dev-video-avf.m
+ create mode 100644 hw/usb/dev-video-none.c
+ create mode 100644 hw/usb/dev-video.c
+ create mode 100644 hw/usb/dev-video.h
+
+diff --git a/hw/usb/dev-video-avf.m b/hw/usb/dev-video-avf.m
+new file mode 100644
+index 0000000..56f35a5
+--- /dev/null
++++ b/hw/usb/dev-video-avf.m
+@@ -0,0 +1,170 @@
++/*
++ * The host's camera for usb-video, through AVFoundation.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/error-report.h"
++#include "dev-video.h"
++
++#import <AVFoundation/AVFoundation.h>
++
++@interface QemuCamera : NSObject <AVCaptureVideoDataOutputSampleBufferDelegate>
++{
++@public
++    AVCaptureSession *session;
++    dispatch_queue_t queue;
++    NSLock *lock;
++    NSMutableData *frame;   /* the newest */
++    int width, height;
++    BOOL fresh, closed;
++}
++- (void)start;
++@end
++
++@implementation QemuCamera
++
++/* On our queue, as starting a camera takes its time. */
++- (void)start
++{
++    AVCaptureDevice *device;
++    AVCaptureDeviceInput *input;
++    AVCaptureVideoDataOutput *output;
++    NSError *error = nil;
++
++    if (closed) {
++        return;
++    }
++    device = [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeVideo];
++    input = device ? [AVCaptureDeviceInput deviceInputWithDevice:device
++                                                           error:&error] : nil;
++    if (!input) {
++        error_report("usb-video: cannot open the camera: %s", error ?
++                     error.localizedDescription.UTF8String : "there is none");
++        return;
++    }
++
++    session = [[AVCaptureSession alloc] init];
++    if ([session canSetSessionPreset:AVCaptureSessionPreset640x480]) {
++        session.sessionPreset = AVCaptureSessionPreset640x480;
++    }
++    output = [[AVCaptureVideoDataOutput alloc] init];
++    output.alwaysDiscardsLateVideoFrames = YES;
++    output.videoSettings = @{
++        (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_422YpCbCr8_yuvs),
++        (id)kCVPixelBufferWidthKey: @(width),
++        (id)kCVPixelBufferHeightKey: @(height),
++    };
++    [output setSampleBufferDelegate:self queue:queue];
++    if (![session canAddInput:input] || ![session canAddOutput:output]) {
++        error_report("usb-video: the camera cannot be used");
++        [output release];
++        return;
++    }
++    [session addInput:input];
++    [session addOutput:output];
++    [output release];
++    [session startRunning];
++    info_report("usb-video: using %s", device.localizedName.UTF8String);
++}
++
++- (void)captureOutput:(AVCaptureOutput *)output
++    didOutputSampleBuffer:(CMSampleBufferRef)sample
++           fromConnection:(AVCaptureConnection *)connection
++{
++    CVImageBufferRef image = CMSampleBufferGetImageBuffer(sample);
++
++    if (!image ||
++        CVPixelBufferGetPixelFormatType(image) !=
++            kCVPixelFormatType_422YpCbCr8_yuvs ||
++        CVPixelBufferLockBaseAddress(image, kCVPixelBufferLock_ReadOnly)) {
++        return;
++    }
++    if (CVPixelBufferGetWidth(image) == width &&
++        CVPixelBufferGetHeight(image) == height) {
++        const uint8_t *in = CVPixelBufferGetBaseAddress(image);
++        size_t stride = CVPixelBufferGetBytesPerRow(image);
++        uint8_t *out = frame.mutableBytes;
++
++        [lock lock];
++        for (int y = 0; y < height; y++) {
++            memcpy(out + y * width * 2, in + y * stride, width * 2);
++        }
++        fresh = YES;
++        [lock unlock];
++    }
++    CVPixelBufferUnlockBaseAddress(image, kCVPixelBufferLock_ReadOnly);
++}
++
++- (void)dealloc
++{
++    [session release];
++    [lock release];
++    [frame release];
++    dispatch_release(queue);
++    [super dealloc];
++}
++
++@end
++
++HostCamera *host_camera_open(int width, int height, const char **why)
++{
++    QemuCamera *camera;
++    AVAuthorizationStatus status =
++        [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo];
++
++    if (status == AVAuthorizationStatusDenied ||
++        status == AVAuthorizationStatusRestricted) {
++        *why = "macOS denies it: System Settings, Privacy & Security, Camera";
++        return NULL;
++    }
++
++    camera = [[QemuCamera alloc] init];
++    camera->queue = dispatch_queue_create("org.qemu.camera", NULL);
++    camera->lock = [[NSLock alloc] init];
++    camera->frame = [[NSMutableData alloc] initWithLength:width * height * 2];
++    camera->width = width;
++    camera->height = height;
++
++    /* Asks the user, the first time; black until they allow it. */
++    [AVCaptureDevice requestAccessForMediaType:AVMediaTypeVideo
++                             completionHandler:^(BOOL granted) {
++        if (granted) {
++            dispatch_async(camera->queue, ^{ [camera start]; });
++        } else {
++            error_report("usb-video: the camera was not allowed");
++        }
++    }];
++    return (HostCamera *)camera;
++}
++
++bool host_camera_take(HostCamera *opaque, uint8_t *frame, size_t size)
++{
++    QemuCamera *camera = (QemuCamera *)opaque;
++    bool taken;
++
++    @autoreleasepool {
++    [camera->lock lock];
++    taken = camera->fresh && size == camera->frame.length;
++    if (taken) {
++        memcpy(frame, camera->frame.bytes, size);
++        camera->fresh = NO;
++    }
++    [camera->lock unlock];
++    }
++    return taken;
++}
++
++void host_camera_close(HostCamera *opaque)
++{
++    QemuCamera *camera = (QemuCamera *)opaque;
++
++    if (camera) {
++        dispatch_async(camera->queue, ^{
++            camera->closed = YES;
++            [camera->session stopRunning];
++        });
++        [camera release];   /* the blocks keep it until they have run */
++    }
++}
+diff --git a/hw/usb/dev-video-none.c b/hw/usb/dev-video-none.c
+new file mode 100644
+index 0000000..2da4c6c
+--- /dev/null
++++ b/hw/usb/dev-video-none.c
+@@ -0,0 +1,18 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#include "qemu/osdep.h"
++#include "dev-video.h"
++
++HostCamera *host_camera_open(int width, int height, const char **why)
++{
++    *why = "not supported on this host";
++    return NULL;
++}
++
++bool host_camera_take(HostCamera *camera, uint8_t *frame, size_t size)
++{
++    return false;
++}
++
++void host_camera_close(HostCamera *camera)
++{
++}
+diff --git a/hw/usb/dev-video.c b/hw/usb/dev-video.c
+new file mode 100644
+index 0000000..b0df4e6
+--- /dev/null
++++ b/hw/usb/dev-video.c
+@@ -0,0 +1,506 @@
++/*
++ * USB Video Class camera.
++ *
++ * A high speed UVC 1.0 camera with one isochronous endpoint, sending YUY2.
++ * Its picture is a test pattern, or the host's camera.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/error-report.h"
++#include "qemu/module.h"
++#include "qemu/timer.h"
++#include "qapi/error.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/usb/usb.h"
++#include "migration/vmstate.h"
++#include "desc.h"
++#include "dev-video.h"
++#include "qom/object.h"
++
++#define TYPE_USB_VIDEO "usb-video"
++OBJECT_DECLARE_SIMPLE_TYPE(USBVideoState, USB_VIDEO)
++
++#define IF_CONTROL      0
++#define IF_STREAMING    1
++#define EP_STREAM       1
++
++#define USB_CLASS_VIDEO 0x0e
++#define CS_INTERFACE    0x24
++
++#define VS_PROBE        1
++#define VS_COMMIT       2
++
++#define UVC_SET_CUR     0x01
++#define UVC_GET_CUR     0x81
++#define UVC_GET_MIN     0x82
++#define UVC_GET_MAX     0x83
++#define UVC_GET_LEN     0x85
++#define UVC_GET_INFO    0x86
++#define UVC_GET_DEF     0x87
++
++#define PROBE_SIZE      26
++#define HEADER_SIZE     2
++#define HEADER_EOF      0x02
++#define HEADER_EOH      0x80
++
++/* 3 transactions of 1024 bytes a microframe, the most high speed has */
++#define PACKET_SIZE     3072
++#define PACKET_MAXSIZE  (1024 | (2 << 11))
++
++#define INTERVAL_30     333333
++
++/* bFrameIndex - 1 */
++static const struct {
++    uint16_t width, height;
++} frame_sizes[] = {
++    { 640, 480 },
++    { 320, 240 },
++};
++
++struct USBVideoState {
++    USBDevice dev;
++    char *source;
++    bool debug;
++
++    uint8_t probe[PROBE_SIZE];
++    uint8_t commit[PROBE_SIZE];
++
++    /* streaming, while altset 1 is selected */
++    bool streaming;
++    HostCamera *camera;
++    int width, height;
++    uint8_t *frame;
++    size_t frame_size;
++    size_t sent;            /* of the frame; frame_size when done */
++    uint8_t frame_id;
++    uint32_t frame_count;
++    int64_t next_frame;     /* ns */
++
++    /* a report a second, with debug=on */
++    int64_t report_at;
++    uint32_t packets, frames;
++    uint64_t bytes;
++};
++
++enum {
++    STR_NONE,
++    STR_MANUFACTURER,
++    STR_PRODUCT,
++    STR_SERIALNUMBER,
++};
++
++static const USBDescStrings desc_strings = {
++    [STR_MANUFACTURER] = "QEMU",
++    [STR_PRODUCT]      = "QEMU Camera",
++    [STR_SERIALNUMBER] = "1",
++};
++
++#define U16(x)  ((x) & 0xff), (((x) >> 8) & 0xff)
++#define U32(x)  U16((x) & 0xffff), U16(((uint32_t)(x)) >> 16)
++
++#define FRAME_DESC(index, w, h)                                 \
++    30, CS_INTERFACE, 0x05,     /* VS_FRAME_UNCOMPRESSED */     \
++    (index), 0,                                                 \
++    U16(w), U16(h),                                             \
++    U32((w) * (h) * 16u * 30u), U32((w) * (h) * 16u * 30u),     \
++    U32((w) * (h) * 2u),                                        \
++    U32(INTERVAL_30), 1, U32(INTERVAL_30)
++
++static const uint8_t vc_header[] = {
++    13, CS_INTERFACE, 0x01, U16(0x0100), U16(13 + 18 + 9), U32(48000000),
++    1, IF_STREAMING
++};
++static const uint8_t vc_camera[] = {
++    18, CS_INTERFACE, 0x02, 1, U16(0x0201), 0, 0,
++    U16(0), U16(0), U16(0), 3, 0, 0, 0
++};
++static const uint8_t vc_output[] = {
++    9, CS_INTERFACE, 0x03, 2, U16(0x0101), 0, 1, 0
++};
++static const uint8_t vs_header[] = {
++    14, CS_INTERFACE, 0x01, 1, U16(14 + 27 + 2 * 30),
++    USB_DIR_IN | EP_STREAM, 0, 2, 0, 0, 0, 1, 0
++};
++static const uint8_t vs_format[] = {
++    27, CS_INTERFACE, 0x04, 1, ARRAY_SIZE(frame_sizes),
++    'Y', 'U', 'Y', '2', 0x00, 0x00, 0x10, 0x00,
++    0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71,
++    16, 1, 0, 0, 0, 0
++};
++static const uint8_t vs_frame_1[] = { FRAME_DESC(1, 640, 480) };
++static const uint8_t vs_frame_2[] = { FRAME_DESC(2, 320, 240) };
++
++static const USBDescIface desc_ifaces[] = {
++    {
++        .bInterfaceNumber   = IF_CONTROL,
++        .bInterfaceClass    = USB_CLASS_VIDEO,
++        .bInterfaceSubClass = 1,
++        .iInterface         = STR_PRODUCT,
++        .ndesc              = 3,
++        .descs = (USBDescOther[]) {
++            { .data = vc_header },
++            { .data = vc_camera },
++            { .data = vc_output },
++        },
++    }, {
++        .bInterfaceNumber   = IF_STREAMING,
++        .bAlternateSetting  = 0,
++        .bInterfaceClass    = USB_CLASS_VIDEO,
++        .bInterfaceSubClass = 2,
++        .ndesc              = 4,
++        .descs = (USBDescOther[]) {
++            { .data = vs_header },
++            { .data = vs_format },
++            { .data = vs_frame_1 },
++            { .data = vs_frame_2 },
++        },
++    }, {
++        .bInterfaceNumber   = IF_STREAMING,
++        .bAlternateSetting  = 1,
++        .bInterfaceClass    = USB_CLASS_VIDEO,
++        .bInterfaceSubClass = 2,
++        .bNumEndpoints      = 1,
++        .eps = (USBDescEndpoint[]) {
++            {
++                .bEndpointAddress = USB_DIR_IN | EP_STREAM,
++                .bmAttributes     = USB_ENDPOINT_XFER_ISOC | 0x04, /* async */
++                .wMaxPacketSize   = PACKET_MAXSIZE,
++                .bInterval        = 1,
++            },
++        },
++    },
++};
++
++static const USBDescDevice desc_device_high = {
++    .bcdUSB             = 0x0200,
++    .bDeviceClass       = 0xef,     /* miscellaneous, with an IAD */
++    .bDeviceSubClass    = 2,
++    .bDeviceProtocol    = 1,
++    .bMaxPacketSize0    = 64,
++    .bNumConfigurations = 1,
++    .confs = (USBDescConfig[]) {
++        {
++            .bNumInterfaces      = 2,
++            .bConfigurationValue = 1,
++            .bmAttributes        = USB_CFG_ATT_ONE,
++            .bMaxPower           = 250,
++            .nif_groups          = 1,
++            .if_groups = (USBDescIfaceAssoc[]) {
++                {
++                    .bFirstInterface   = IF_CONTROL,
++                    .bInterfaceCount   = 2,
++                    .bFunctionClass    = USB_CLASS_VIDEO,
++                    .bFunctionSubClass = 3,
++                    .iFunction         = STR_PRODUCT,
++                    .nif               = ARRAY_SIZE(desc_ifaces),
++                    .ifs               = desc_ifaces,
++                },
++            },
++        },
++    },
++};
++
++static const USBDesc desc_video = {
++    .id = {
++        .idVendor      = 0x46f4,    /* QEMU's */
++        .idProduct     = 0x0010,
++        .bcdDevice     = 0x0100,
++        .iManufacturer = STR_MANUFACTURER,
++        .iProduct      = STR_PRODUCT,
++        .iSerialNumber = STR_SERIALNUMBER,
++    },
++    .high = &desc_device_high,
++    .str  = desc_strings,
++};
++
++/* Makes a probe or commit control say what we would send for what it asks. */
++static void video_fill_probe(uint8_t *probe)
++{
++    int index = probe[3];
++
++    if (index < 1 || index > ARRAY_SIZE(frame_sizes)) {
++        index = 1;
++    }
++    memset(probe, 0, PROBE_SIZE);
++    probe[0] = 1;                           /* the interval is kept */
++    probe[2] = 1;                           /* bFormatIndex */
++    probe[3] = index;                       /* bFrameIndex */
++    stl_le_p(probe + 4, INTERVAL_30);
++    stl_le_p(probe + 18, frame_sizes[index - 1].width *
++                         frame_sizes[index - 1].height * 2);
++    stl_le_p(probe + 22, PACKET_SIZE);      /* dwMaxPayloadTransferSize */
++}
++
++static void video_stop(USBVideoState *s)
++{
++    if (!s->streaming) {
++        return;
++    }
++    s->streaming = false;
++    host_camera_close(s->camera);
++    s->camera = NULL;
++    g_clear_pointer(&s->frame, g_free);
++}
++
++static void video_start(USBVideoState *s)
++{
++    int index;
++
++    video_stop(s);
++    video_fill_probe(s->commit);
++    index = s->commit[3] - 1;
++    s->width = frame_sizes[index].width;
++    s->height = frame_sizes[index].height;
++    s->frame_size = (size_t)s->width * s->height * 2;
++    s->frame = g_malloc0(s->frame_size);
++    s->sent = s->frame_size;
++    s->frame_count = 0;
++    s->next_frame = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
++    s->report_at = s->next_frame + NANOSECONDS_PER_SECOND;
++    s->packets = s->frames = 0;
++    s->bytes = 0;
++    s->streaming = true;
++
++    if (g_str_equal(s->source, "camera")) {
++        const char *why = "";
++
++        s->camera = host_camera_open(s->width, s->height, &why);
++        if (!s->camera) {
++            warn_report("usb-video: no camera (%s); showing a test pattern",
++                        why);
++        }
++    }
++    if (s->debug) {
++        info_report("usb-video: streaming %dx%d", s->width, s->height);
++    }
++}
++
++/* Colour bars, with a white line that crosses them in two seconds. */
++static void video_test_pattern(USBVideoState *s)
++{
++    static const uint8_t bars[8][3] = {     /* Y, U, V */
++        { 180, 128, 128 }, { 162, 44, 142 }, { 131, 156, 44 }, { 112, 72, 58 },
++        { 84, 184, 198 }, { 65, 100, 212 }, { 35, 212, 114 }, { 16, 128, 128 },
++    };
++    int line = (s->frame_count % 60) * s->width / 60;
++    uint8_t *out = s->frame;
++
++    for (int x = 0; x < s->width; x += 2, out += 4) {
++        const uint8_t *bar = bars[x * 8 / s->width];
++        bool lit = x >= line && x < line + 8;
++
++        out[0] = out[2] = lit ? 235 : bar[0];
++        out[1] = lit ? 128 : bar[1];
++        out[3] = lit ? 128 : bar[2];
++    }
++    for (int y = 1; y < s->height; y++) {
++        memcpy(s->frame + y * s->width * 2, s->frame, s->width * 2);
++    }
++}
++
++/* Has the next frame ready to send, if it is time for one. */
++static bool video_next_frame(USBVideoState *s, int64_t now)
++{
++    if (s->camera) {
++        if (!host_camera_take(s->camera, s->frame, s->frame_size)) {
++            return false;
++        }
++    } else {
++        if (now < s->next_frame) {
++            return false;
++        }
++        s->next_frame += INTERVAL_30 * 100;
++        if (s->next_frame < now) {
++            s->next_frame = now;
++        }
++        video_test_pattern(s);
++    }
++    s->frame_count++;
++    s->frame_id ^= 1;
++    s->sent = 0;
++    return true;
++}
++
++static void usb_video_handle_data(USBDevice *dev, USBPacket *p)
++{
++    USBVideoState *s = USB_VIDEO(dev);
++    uint8_t header[HEADER_SIZE] = { HEADER_SIZE, HEADER_EOH };
++    int64_t now;
++    size_t size;
++
++    if (p->pid != USB_TOKEN_IN || p->ep->nr != EP_STREAM || !s->streaming) {
++        p->status = USB_RET_STALL;
++        return;
++    }
++
++    now = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
++    if (s->debug && now >= s->report_at) {
++        info_report("usb-video: %u packets, %u frames, %" PRIu64 " bytes",
++                    s->packets, s->frames, s->bytes);
++        s->report_at = now + NANOSECONDS_PER_SECOND;
++        s->packets = s->frames = 0;
++        s->bytes = 0;
++    }
++    s->packets++;
++
++    if (p->iov.size <= HEADER_SIZE) {
++        return;
++    }
++    /* with nothing to send, the packet stays empty */
++    if (s->sent == s->frame_size && !video_next_frame(s, now)) {
++        return;
++    }
++
++    size = MIN(p->iov.size, PACKET_SIZE) - HEADER_SIZE;
++    size = MIN(size, s->frame_size - s->sent);
++    header[1] |= s->frame_id;
++    if (s->sent + size == s->frame_size) {
++        header[1] |= HEADER_EOF;
++        s->frames++;
++    }
++    usb_packet_copy(p, header, HEADER_SIZE);
++    usb_packet_copy(p, s->frame + s->sent, size);
++    s->sent += size;
++    s->bytes += size;
++}
++
++static void usb_video_handle_control(USBDevice *dev, USBPacket *p,
++                                     int request, int value, int index,
++                                     int length, uint8_t *data)
++{
++    USBVideoState *s = USB_VIDEO(dev);
++    uint8_t selector = value >> 8;
++    uint8_t *control;
++
++    if (usb_desc_handle_control(dev, p, request, value, index, length,
++                                data) >= 0) {
++        return;
++    }
++
++    if ((index & 0xff) != IF_STREAMING || (index >> 8) != 0 ||
++        (selector != VS_PROBE && selector != VS_COMMIT)) {
++        p->status = USB_RET_STALL;
++        return;
++    }
++    control = selector == VS_PROBE ? s->probe : s->commit;
++
++    switch (request) {
++    case ClassInterfaceOutRequest | UVC_SET_CUR:
++        if (length < PROBE_SIZE) {
++            break;
++        }
++        memcpy(control, data, PROBE_SIZE);
++        video_fill_probe(control);
++        return;
++    case ClassInterfaceRequest | UVC_GET_CUR:
++    case ClassInterfaceRequest | UVC_GET_MIN:
++    case ClassInterfaceRequest | UVC_GET_MAX:
++    case ClassInterfaceRequest | UVC_GET_DEF:
++        length = MIN(length, PROBE_SIZE);
++        memcpy(data, control, length);
++        p->actual_length = length;
++        return;
++    case ClassInterfaceRequest | UVC_GET_LEN:
++        length = MIN(length, 2);
++        data[0] = PROBE_SIZE;
++        data[1] = 0;
++        p->actual_length = length;
++        return;
++    case ClassInterfaceRequest | UVC_GET_INFO:
++        data[0] = 3;                        /* GET and SET */
++        p->actual_length = MIN(length, 1);
++        return;
++    }
++    p->status = USB_RET_STALL;
++}
++
++static void usb_video_set_interface(USBDevice *dev, int interface,
++                                    int alt_old, int alt_new)
++{
++    USBVideoState *s = USB_VIDEO(dev);
++
++    if (interface != IF_STREAMING) {
++        return;
++    }
++    if (alt_new == 1) {
++        video_start(s);
++    } else {
++        video_stop(s);
++    }
++}
++
++static void usb_video_handle_reset(USBDevice *dev)
++{
++    USBVideoState *s = USB_VIDEO(dev);
++
++    video_stop(s);
++    memset(s->probe, 0, PROBE_SIZE);
++    memset(s->commit, 0, PROBE_SIZE);
++    video_fill_probe(s->probe);
++    video_fill_probe(s->commit);
++}
++
++static void usb_video_realize(USBDevice *dev, Error **errp)
++{
++    USBVideoState *s = USB_VIDEO(dev);
++
++    if (!s->source) {
++        s->source = g_strdup("test");
++    }
++    if (!g_str_equal(s->source, "test") && !g_str_equal(s->source, "camera")) {
++        error_setg(errp, "usb-video: source is test or camera");
++        return;
++    }
++    usb_desc_create_serial(dev);
++    usb_desc_init(dev);
++    usb_video_handle_reset(dev);
++}
++
++static void usb_video_unrealize(USBDevice *dev)
++{
++    video_stop(USB_VIDEO(dev));
++}
++
++static const VMStateDescription vmstate_usb_video = {
++    .name = TYPE_USB_VIDEO,
++    .unmigratable = 1,
++};
++
++static const Property usb_video_properties[] = {
++    DEFINE_PROP_STRING("source", USBVideoState, source),
++    DEFINE_PROP_BOOL("debug", USBVideoState, debug, false),
++};
++
++static void usb_video_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++    USBDeviceClass *k = USB_DEVICE_CLASS(klass);
++
++    dc->vmsd          = &vmstate_usb_video;
++    device_class_set_props(dc, usb_video_properties);
++    k->product_desc   = "QEMU USB Camera";
++    k->usb_desc       = &desc_video;
++    k->realize        = usb_video_realize;
++    k->unrealize      = usb_video_unrealize;
++    k->handle_attach  = usb_desc_attach;
++    k->handle_reset   = usb_video_handle_reset;
++    k->handle_control = usb_video_handle_control;
++    k->handle_data    = usb_video_handle_data;
++    k->set_interface  = usb_video_set_interface;
++}
++
++static const TypeInfo usb_video_info = {
++    .name          = TYPE_USB_VIDEO,
++    .parent        = TYPE_USB_DEVICE,
++    .instance_size = sizeof(USBVideoState),
++    .class_init    = usb_video_class_init,
++};
++
++static void usb_video_register_types(void)
++{
++    type_register_static(&usb_video_info);
++}
++
++type_init(usb_video_register_types)
+diff --git a/hw/usb/dev-video.h b/hw/usb/dev-video.h
+new file mode 100644
+index 0000000..d72558e
+--- /dev/null
++++ b/hw/usb/dev-video.h
+@@ -0,0 +1,20 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#ifndef HW_USB_DEV_VIDEO_H
++#define HW_USB_DEV_VIDEO_H
++
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++
++/*
++ * The host's camera. Frames are YUY2, tightly packed, of the size it was
++ * opened with. NULL where it cannot be opened, with the reason in *why.
++ */
++typedef struct HostCamera HostCamera;
++
++HostCamera *host_camera_open(int width, int height, const char **why);
++/* Copies the newest frame, if there is one since the last call. */
++bool host_camera_take(HostCamera *camera, uint8_t *frame, size_t size);
++void host_camera_close(HostCamera *camera);
++
++#endif
+diff --git a/hw/usb/meson.build b/hw/usb/meson.build
+index ba55c28..0cce8e2 100644
+--- a/hw/usb/meson.build
++++ b/hw/usb/meson.build
+@@ -42,6 +42,13 @@ system_ss.add(when: 'CONFIG_USB_STORAGE_BOT', if_true: files('dev-storage-bot.c'
+ system_ss.add(when: 'CONFIG_USB_STORAGE_CLASSIC', if_true: files('dev-storage-classic.c'))
+ system_ss.add(when: 'CONFIG_USB_STORAGE_UAS', if_true: files('dev-uas.c'))
+ system_ss.add(when: 'CONFIG_USB_AUDIO', if_true: files('dev-audio.c'))
++system_ss.add(when: 'CONFIG_USB', if_true: files('dev-video.c'))
++if host_os == 'darwin'
++  system_ss.add(when: 'CONFIG_USB', if_true: [files('dev-video-avf.m'),
++    dependency('appleframeworks', modules: ['Foundation', 'AVFoundation', 'CoreMedia', 'CoreVideo'])])
++else
++  system_ss.add(when: 'CONFIG_USB', if_true: files('dev-video-none.c'))
++endif
+ system_ss.add(when: 'CONFIG_USB_SERIAL', if_true: files('dev-serial.c'))
+ system_ss.add(when: 'CONFIG_USB_NETWORK', if_true: files('dev-network.c'))
+ if host_os != 'windows'

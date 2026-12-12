@@ -2,6 +2,34 @@
 
 Builds the latest stable QEMU for Apple Silicon with `virtio-gpu-gl` (virgl) support, so Linux guests get OpenGL rendered on the host GPU through Metal.
 
+## This fork: a webcam
+
+This is [Samu-K/macos-qemu-ql](https://github.com/Samu-K/macos-qemu-ql) with a USB webcam added. `-device usb-video,source=camera` gives the guest a USB Video Class webcam whose picture is the Mac's camera; any guest with a driver for standard webcams sees it. It was made for [air/OS](https://airos.works), a system based on [Haiku](https://www.haiku-os.org), and works there in CodyCam and Snap. Two patches add it: `patches/qemu/0004` and `0005`.
+
+Build it in a few minutes, without Xcode or building ANGLE:
+
+```sh
+xcode-select --install
+brew install pkgconf glib pixman libslirp zstd python
+git clone https://github.com/sente-os/macos-qemu-gl
+cd macos-qemu-gl
+scripts/quick-build.sh
+```
+
+QEMU is then in `prefix/bin`. `scripts/quick-build.sh` uses the ANGLE of the upstream release; `scripts/build.sh`, described below, builds everything.
+
+Add `-device qemu-xhci -device usb-video,source=camera` to a virtual machine's options; leave out `-device qemu-xhci` if it has one already. The camera is on only while a program in the guest uses it, and macOS asks once whether the app QEMU runs from, such as Terminal, may use it.
+
+| Option | What it does |
+|---|---|
+| `source=camera` | the Mac's default camera |
+| `source=test` | colour bars, the default |
+| `debug=on` | prints what is sent, each second |
+
+The picture is 640x480 or 320x240 at up to 30 frames a second, with no sound and no choice of camera. If there is none, try `source=test`: colour bars mean the guest is fine and macOS is keeping the camera back (System Settings, Privacy & Security, Camera). QEMU says why on its standard error.
+
+This fork has no releases or Homebrew tap: the rest of this README is upstream's, and its releases are upstream's, without the webcam.
+
 ## Why
 
 Official QEMU builds, including Homebrew's, have no OpenGL in the Cocoa display, and macOS lacks the EGL and OpenGL ES that virgl needs. Guests fall back to a software framebuffer.

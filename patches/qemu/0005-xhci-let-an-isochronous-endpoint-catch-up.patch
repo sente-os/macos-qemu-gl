@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Roman Zaiev <roman@zaiev.net>
+Date: Sat, 12 Dec 2026 17:07:49 +0000
+Subject: [PATCH 5/5] xhci: let an isochronous endpoint catch up
+
+A high-speed endpoint is due every 125 us, and the main loop's timers are often
+later than that. QEMU skipped what it was late for, which left about a fifth of
+the bandwidth: too little for 640x480 at 30 frames a second.
+---
+ hw/usb/hcd-xhci.c | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/hw/usb/hcd-xhci.c b/hw/usb/hcd-xhci.c
+index b5cc1ad..08bb529 100644
+--- a/hw/usb/hcd-xhci.c
++++ b/hw/usb/hcd-xhci.c
+@@ -1780,13 +1780,20 @@ static void xhci_calc_intr_kick(XHCIState *xhci, XHCITransfer *xfer,
+     xfer->mfindex_kick = MAX(asap, kick);
+ }
+ 
++/*
++ * How many intervals an isochronous endpoint may be behind and still catch up.
++ * At high speed an interval is 125 us, shorter than the main loop's timers are
++ * late by: skipping what it is late for leaves a fraction of the bandwidth.
++ */
++#define ISO_CATCH_UP 128
++
+ static void xhci_calc_iso_kick(XHCIState *xhci, XHCITransfer *xfer,
+                                XHCIEPContext *epctx, uint64_t mfindex)
+ {
+     if (xfer->trbs[0].control & TRB_TR_SIA) {
+         uint64_t asap = ROUND_UP(mfindex, epctx->interval);
+         if (asap >= epctx->mfindex_last &&
+-            asap <= epctx->mfindex_last + epctx->interval * 4) {
++            asap <= epctx->mfindex_last + epctx->interval * ISO_CATCH_UP) {
+             xfer->mfindex_kick = epctx->mfindex_last + epctx->interval;
+         } else {
+             xfer->mfindex_kick = asap;
