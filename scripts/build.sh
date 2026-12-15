@@ -73,6 +73,7 @@ build_qemu() {
             --enable-hvf \
             --enable-pixman \
             --enable-slirp \
+            --enable-libusb \
             --enable-zstd \
             --enable-coreaudio \
             --enable-vmnet \

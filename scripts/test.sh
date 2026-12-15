@@ -54,7 +54,7 @@ BINARIES=(qemu-system-aarch64 qemu-system-x86_64 qemu-img)
 # Libraries the binaries may link besides macOS itself (dependency policy in
 # CONTRIBUTING.md): our GL stack, plus these from Homebrew.
 ALLOWED_OWN_LIBS='libepoxy|libvirglrenderer'
-ALLOWED_BREW_LIBS='libglib-2\.0|libpixman-1|libslirp|libzstd'
+ALLOWED_BREW_LIBS='libglib-2\.0|libpixman-1|libslirp|libzstd|libusb-1\.0'
 
 failures=()
 pass() { printf '  \033[32mPASS\033[0m %s\n' "$*"; }
@@ -124,6 +124,9 @@ test_features() {
     "$QEMU" -accel help 2>&1 | grep -qx 'hvf' &&
         pass "hvf accelerator built in" ||
         fail "hvf accelerator missing"
+    "$QEMU" -device help 2>&1 | grep -q '"usb-host"' &&
+        pass "usb-host device available" ||
+        fail "usb-host device missing"
 }
 
 test_qemu_img() {

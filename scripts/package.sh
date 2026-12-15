@@ -7,7 +7,7 @@
 # Output in dist/:
 #   <name>-<version>-macos-arm64.tar.xz (+ .sha256)
 #       QEMU, the GL stack and the Homebrew libraries it links (glib, pixman,
-#       libslirp, zstd and their dependencies), with install names rewritten
+#       libslirp, zstd, libusb and their dependencies), with install names rewritten
 #       to @rpath, so it runs from any directory without Homebrew. Every
 #       binary is re-signed with the hardened runtime. Includes all licenses.
 #   <name>-<version>-source.tar (with --source)

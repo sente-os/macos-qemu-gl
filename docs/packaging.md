@@ -19,7 +19,7 @@ macos-qemu-gl-<version>/
   README.md        usage, component versions, source pointer
   bin/             qemu-system-aarch64, qemu-system-x86_64, qemu-img, qemu-io, qemu-nbd, ...
   lib/             libepoxy, libvirglrenderer, ANGLE's libEGL/libGLESv2,
-                   glib, pixman, libslirp, zstd and their dependencies (libintl, pcre2)
+                   glib, pixman, libslirp, zstd, libusb and their dependencies (libintl, pcre2)
   share/qemu/      firmware, keymaps
   LICENSES/        one directory per component; ANGLE's statically linked
                    third-party code under LICENSES/angle/third_party/

@@ -22,7 +22,7 @@ all: $(BUNDLE)/bin/qemu-system-aarch64
 deps:
 	@command -v brew > /dev/null || { echo "Homebrew is needed: https://brew.sh" >&2; exit 1; }
 	@xcode-select -p > /dev/null 2>&1 || { echo "Run xcode-select --install first." >&2; exit 1; }
-	brew install pkgconf glib pixman libslirp zstd python
+	brew install pkgconf glib pixman libslirp zstd libusb python
 
 # The scripts build into their own PREFIX, prefix/, not this one.
 $(BUNDLE)/bin/qemu-system-aarch64: | deps
