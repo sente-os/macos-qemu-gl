@@ -25,7 +25,7 @@ concurrency:
 jobs:
   check:
     name: Check for new releases
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       updates: ${{ steps.check.outputs.updates }}
     steps:
