@@ -170,15 +170,18 @@ entitlements() {
         echo com.apple.security.cs.disable-library-validation
     fi
     case "$1" in
-        # HVF; TCG's JIT (MAP_JIT code buffer); audio capture for -audiodev coreaudio.
+        # HVF; TCG's JIT (MAP_JIT code buffer); audio capture for -audiodev coreaudio;
+        # the camera for -device usb-video.
         qemu-system-aarch64)
             echo com.apple.security.hypervisor
             echo com.apple.security.cs.allow-jit
-            echo com.apple.security.device.audio-input ;;
+            echo com.apple.security.device.audio-input
+            echo com.apple.security.device.camera ;;
         # No HVF: x86_64 guests on Apple Silicon always run under TCG.
         qemu-system-*)
             echo com.apple.security.cs.allow-jit
-            echo com.apple.security.device.audio-input ;;
+            echo com.apple.security.device.audio-input
+            echo com.apple.security.device.camera ;;
     esac
 }
 
