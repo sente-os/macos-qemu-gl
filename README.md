@@ -2,9 +2,9 @@
 
 Builds the latest stable QEMU for Apple Silicon with `virtio-gpu-gl` (virgl) support, so Linux guests get OpenGL rendered on the host GPU through Metal.
 
-## This fork: a webcam
+## This fork: a webcam and a microphone
 
-This is [Samu-K/macos-qemu-ql](https://github.com/Samu-K/macos-qemu-ql) with a USB webcam added. `-device usb-video,source=camera` gives the guest a USB Video Class webcam whose picture is the Mac's camera; any guest with a driver for standard webcams sees it. It was made for [air/OS](https://airos.works), a system based on [Haiku](https://www.haiku-os.org), and works there in CodyCam and Snap. Two patches add it: `patches/qemu/0004` and `0005`.
+This is [Samu-K/macos-qemu-ql](https://github.com/Samu-K/macos-qemu-ql) with a USB webcam added. `-device usb-video,source=camera` gives the guest a USB Video Class webcam whose picture is the Mac's camera; any guest with a driver for standard webcams sees it. It was made for [air/OS](https://airos.works), a system based on [Haiku](https://www.haiku-os.org), and works there in CodyCam and Snap. Two patches add it: `patches/qemu/0004` and `0005`. A third, `0006`, lets `-audiodev coreaudio` record from the Mac's microphone, where QEMU's own only plays.
 
 ## Install
 
@@ -37,7 +37,11 @@ Add `-device qemu-xhci -device usb-video,source=camera` to a virtual machine's o
 
 The picture is 640x480 or 320x240 at up to 30 frames a second, with no sound and no choice of camera. If there is none, try `source=test`: colour bars mean the guest is fine and macOS is keeping the camera back (System Settings, Privacy & Security, Camera). QEMU says why on its standard error.
 
-This fork has no releases or Homebrew tap: the rest of this README is upstream's, and its releases are upstream's, without the webcam.
+## The microphone
+
+Give the sound card an input: `-audiodev coreaudio,id=sound,in.frequency=48000 -device intel-hda -device hda-duplex,audiodev=sound`. The guest hears the Mac's default microphone, which is on only while a program there records. macOS asks once whether the app QEMU runs from may use it; refused, the guest records silence (System Settings, Privacy & Security, Microphone).
+
+This fork has no releases or Homebrew tap: the rest of this README is upstream's, and its releases are upstream's, without the webcam and the microphone.
 
 ## Why
 
