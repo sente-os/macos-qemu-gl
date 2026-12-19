@@ -41,6 +41,16 @@ The picture is 640x480 or 320x240 at up to 30 frames a second, with no sound and
 
 Give the sound card an input: `-audiodev coreaudio,id=sound,in.frequency=48000 -device intel-hda -device hda-duplex,audiodev=sound`. The guest hears the Mac's default microphone, which is on only while a program there records. macOS asks once whether the app QEMU runs from may use it; refused, the guest records silence (System Settings, Privacy & Security, Microphone).
 
+## USB devices
+
+A USB device plugged into the Mac can be handed to the guest whole, so that the guest's own driver runs it: a Bluetooth or Wi-Fi adapter, a sound card, a drive. Find its vendor and product IDs with `system_profiler SPUSBDataType`, then add, for a device with IDs `0x0a12` and `0x0001`:
+
+```sh
+-device qemu-xhci -device usb-host,vendorid=0x0a12,productid=0x0001
+```
+
+Leave out `-device qemu-xhci` if the machine has one already. The guest holds the device until QEMU quits. A device macOS is using itself, such as a mouse, a keyboard or a mounted drive, is refused unless QEMU runs with `sudo`; eject a drive first. The Mac's built-in Bluetooth and Wi-Fi are not USB devices and cannot be passed.
+
 This fork has no releases or Homebrew tap: the rest of this README is upstream's, and its releases are upstream's, without the webcam and the microphone.
 
 ## Why
@@ -78,7 +88,7 @@ The patches exist, mostly Akihiko Odaki's macOS virgl work, but aren't upstream 
 | [ANGLE](https://chromium.googlesource.com/angle/angle) | Chrome 159 stable branch (`chromium/8154`), Metal backend only |
 <!-- versions:end -->
 
-Each component is the upstream release plus the patches in [`patches/`](patches/); exact refs are in [`versions.env`](versions.env). The only other runtime libraries are Homebrew's glib, pixman, libslirp and zstd.
+Each component is the upstream release plus the patches in [`patches/`](patches/); exact refs are in [`versions.env`](versions.env). The only other runtime libraries are Homebrew's glib, pixman, libslirp, zstd and libusb.
 
 ## Status
 
@@ -116,7 +126,7 @@ $X -downloadComponent MetalToolchain
 Build:
 
 ```sh
-brew install meson ninja pkgconf glib pixman libslirp zstd python
+brew install meson ninja pkgconf glib pixman libslirp zstd libusb python
 scripts/fetch.sh    # download pinned sources and apply patches (large ANGLE download)
 scripts/build.sh    # build and install into prefix/
 ```

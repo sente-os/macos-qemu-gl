@@ -33,8 +33,8 @@ Push to the branch. `ci.yml` runs on the pull request; merge it once green, then
 ## Tests (`scripts/test.sh`)
 
 - **version:** QEMU reports the pinned version.
-- **linkage:** the binaries link only what the dependency policy allows: our GL stack plus Homebrew's glib, pixman, libslirp and zstd.
-- **features:** `virtio-gpu-gl-pci`, the Cocoa display with `gl=on|core|es`, and HVF are built in.
+- **linkage:** the binaries link only what the dependency policy allows: our GL stack plus Homebrew's glib, pixman, libslirp, zstd and libusb.
+- **features:** `virtio-gpu-gl-pci`, the Cocoa display with `gl=on|core|es`, HVF and `usb-host` are built in.
 - **qemu-img:** creates qcow2, raw, VMDK, VHDX, VPC and VDI images.
 - **boot-es, boot-on:** boots the bundled UEFI firmware with `virtio-gpu-gl-pci` and `-display cocoa,gl=es` / `gl=on`.
   - Passes when the firmware shell is reached, QMP reports the GL mode, and QEMU exits cleanly with nothing on stderr.

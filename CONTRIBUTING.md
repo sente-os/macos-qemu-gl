@@ -24,7 +24,7 @@ Apple Silicon, macOS 15+, and **full Xcode** with its Metal toolchain
 shaders; the Command Line Tools alone are not enough. Allow about 30 GB of disk. Homebrew packages:
 
 ```sh
-brew install meson ninja pkgconf glib pixman libslirp zstd python
+brew install meson ninja pkgconf glib pixman libslirp zstd libusb python
 ```
 
 `build.sh` creates `build/venv` from Homebrew's python (QEMU needs 3.11 or newer; virglrenderer needs PyYAML).
@@ -82,7 +82,7 @@ Only the latest *stable* release counts (for ANGLE, the `chromium/<build>` branc
 ## Dependency policy
 
 QEMU is configured with `--without-default-features` and an explicit feature list in `scripts/build.sh`. The only
-external runtime libraries besides the GL stack are glib, pixman, libslirp and zstd. Features that need only macOS
+external runtime libraries besides the GL stack are glib, pixman, libslirp, zstd and libusb. Features that need only macOS
 frameworks or QEMU-bundled code (hvf, coreaudio, vmnet, vnc, virtfs, tools, fdt=internal, common image formats) are
 fine. Adding another external library needs maintainer approval; open an issue first. Check with:
 

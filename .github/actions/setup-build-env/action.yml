@@ -6,7 +6,7 @@ runs:
   steps:
     - name: Homebrew packages
       shell: bash
-      run: brew install meson ninja pkgconf glib pixman libslirp zstd python
+      run: brew install meson ninja pkgconf glib pixman libslirp zstd libusb python
 
     - name: Xcode and Metal toolchain
       shell: bash
