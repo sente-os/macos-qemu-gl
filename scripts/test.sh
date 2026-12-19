@@ -251,7 +251,8 @@ test_bundle() {
 
     local ent e
     ent="$(codesign -d --entitlements - --xml "$QEMU" 2>/dev/null)"
-    for e in com.apple.security.hypervisor com.apple.security.cs.allow-jit; do
+    for e in com.apple.security.hypervisor com.apple.security.cs.allow-jit \
+             com.apple.security.device.audio-input com.apple.security.device.camera; do
         [[ "$ent" == *"<key>$e</key>"* ]] &&
             pass "qemu-system-aarch64 has entitlement $e" ||
             fail "qemu-system-aarch64 lacks entitlement $e"

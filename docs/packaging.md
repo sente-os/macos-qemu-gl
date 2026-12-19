@@ -78,6 +78,7 @@ entitlements (`entitlements()` in `package.sh`):
 | `com.apple.security.hypervisor` | `qemu-system-aarch64` | HVF |
 | `com.apple.security.cs.allow-jit` | `qemu-system-*` | TCG's code buffer is `MAP_JIT` memory |
 | `com.apple.security.device.audio-input` | `qemu-system-*` | audio capture with `-audiodev coreaudio` |
+| `com.apple.security.device.camera` | `qemu-system-*` | the camera with `-device usb-video,source=camera` |
 | `com.apple.security.cs.disable-library-validation` | all of `bin/`, **ad hoc only** | ad hoc signatures have no team ID, and library validation only accepts the binary's own team |
 
 Ad hoc packages use the hardened runtime too. That way CI runs the tests under the same restrictions a release has;
